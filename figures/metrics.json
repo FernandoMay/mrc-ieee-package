@@ -1,0 +1,9 @@
+{
+  "methods": [
+    "Max_Resilience",
+    "Max_Covertness",
+    "Weighted_Sum",
+    "Epsilon_Constraint",
+    "NSGAII_Pareto"
+  ]
+}

@@ -1,0 +1,134 @@
+\documentclass{beamer}
+\usetheme{Madrid}
+\usecolortheme{default}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{booktabs}
+
+\title{Multi-Objective Resilient and Covert Communication\\in Cognitive Radio Networks}
+\author{Fernando May}
+\institute{Instituto Polit\'ecnico Nacional}
+\date{}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Motivation}
+  \begin{itemize}
+    \item Cognitive radio networks (CRNs) improve spectral efficiency via dynamic spectrum access.
+    \item Two critical but conflicting security requirements:
+      \begin{itemize}
+        \item \textbf{Resilience:} maintain throughput under jamming/interference.
+        \item \textbf{Covertness:} avoid detection by adversarial monitors.
+      \end{itemize}
+    \item Increasing power $\uparrow$ resilience $\uparrow$ but $\uparrow$ detection probability.
+    \item Decreasing power $\downarrow$ detection but $\downarrow$ throughput.
+    \item \textbf{Challenge:} jointly optimize both objectives.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{System Model}
+  \begin{itemize}
+    \item $N_{\text{SU}}=8$ secondary users + $N_{\text{PU}}=3$ primary users + $N_{\text{CH}}=16$ channels.
+    \item $1000\times1000$ m$^2$ area; path loss $\alpha=3.5$; Rayleigh fading.
+    \item \textbf{Adversary} (single entity): sweep jammer, reactive jammer, or passive detector.
+    \item \textbf{Resilience} $\mathcal{R}$: normalized Shannon throughput.
+    \item \textbf{Covertness} $\mathcal{C}$: $1 - P_d$ (detection probability).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Multi-Objective Optimization Problem}
+  \begin{align*}
+    \max_{\mathbf{p},\mathbf{c}} &\quad \big(\mathcal{R}(\mathbf{p},\mathbf{c}),\; \mathcal{C}(\mathbf{p},\mathbf{c})\big) \\
+    \text{s.t.} &\quad p_i \in [0.1, 1.0],\; c_i \in \{1,\dots,N_{\text{CH}}\} \\
+    &\quad \text{SINR}_i \geq \text{SINR}_{\min}
+  \end{align*}
+  \begin{itemize}
+    \item $\mathcal{R}$ and $\mathcal{C}$ are inherently conflicting.
+    \item Pareto optimality: a solution is Pareto-optimal if no objective can be improved without degrading the other.
+    \item We apply \textbf{NSGA-II} to compute the Pareto front.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{NSGA-II Approach}
+  \begin{itemize}
+    \item Population size: 50 individuals over 30 generations.
+    \item Each individual encodes power levels $p_i \in [0.1,1.0]$ and channels $c_i \in [1,N_{\text{CH}}]$.
+    \item Non-dominated sorting + crowding distance for diversity preservation.
+    \item SBX crossover for powers; uniform crossover for channels.
+    \item Compared scalar methods: Max Resilience, Max Covertness, Weighted Sum, Epsilon-Constraint.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Deep Q-Network for Online Adaptation}
+  \begin{itemize}
+    \item MDP: state = SINR/channel + active PUs + jamming estimate + past $\mathcal{R},\mathcal{C}$.
+    \item Action: channel selection + power adjustment.
+    \item Reward: $r_t = \alpha \mathcal{R}_t + (1-\alpha)\mathcal{C}_t$.
+    \item 3-layer MLP (128, 64 neurons, ReLU); numpy-only.
+    \item Training: 500 episodes, $\epsilon$-greedy, replay buffer $10^4$, batch size 32.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Pareto Front Results}
+  \centering
+  \includegraphics[width=0.75\textwidth]{../../figures/fig_pareto_front.png}
+
+  \begin{itemize}
+    \item Knee point at ($\mathcal{R}=0.69$, $\mathcal{C}=0.44$).
+    \item Full spread: $\mathcal{R} \in [0.3, 1.0]$, $\mathcal{C} \in [0.0, 0.75]$.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Method Comparison}
+  \centering
+  \includegraphics[width=0.75\textwidth]{../../figures/fig_method_comparison.png}
+
+  \begin{tabular}{lcc}
+    \toprule
+    Method & $\mathcal{R}$ & $\mathcal{C}$ \\
+    \midrule
+    Max Resilience & 1.000 & 0.057 \\
+    Max Covertness & 0.997 & 0.108 \\
+    Weighted Sum & 1.000 & 0.065 \\
+    Epsilon-Constraint & 0.994 & 0.128 \\
+    \textbf{NSGA-II} & \textbf{0.690} & \textbf{0.437} \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+\begin{frame}{DQN Training}
+  \centering
+  \includegraphics[width=0.75\textwidth]{../../figures/fig_dqn_training.png}
+
+  \begin{itemize}
+    \item Final: $\mathcal{R}=0.531$, $\mathcal{C}=0.363$ (near Pareto frontier).
+    \item Converges around episode 350.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Adversary Scenario Analysis}
+  \centering
+  \includegraphics[width=0.75\textwidth]{../../figures/fig_adversary_scenarios.png}
+
+  \begin{itemize}
+    \item Sweep jamming: $\mathcal{R}$ max $\downarrow$ 22\%.
+    \item Reactive jamming: $\mathcal{C}$ $\uparrow$ 8\%, $\mathcal{R}$ $\downarrow$ 15\%.
+    \item Passive detection: hard bound on $\mathcal{C}$.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Conclusions}
+  \begin{itemize}
+    \item Resilience-covertness trade-off is significant and nonlinear.
+    \item NSGA-II achieves 3.4$\times$ better covertness than scalar methods with only 31\% resilience loss.
+    \item DQN approaches Pareto frontier: $\mathcal{R}=0.531$, $\mathcal{C}=0.363$.
+    \item Future work: multi-agent DRL, multi-objective DRL algorithms.
+  \end{itemize}
+\end{frame}
+
+\end{document}

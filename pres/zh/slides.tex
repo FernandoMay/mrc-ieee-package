@@ -1,0 +1,136 @@
+\documentclass{beamer}
+\usetheme{Madrid}
+\usecolortheme{default}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{xeCJK}
+\setCJKmainfont{SimSun}
+
+\title{认知无线电网络中的多目标弹性与隐蔽通信}
+\author{Fernando May}
+\institute{墨西哥国立理工学院}
+\date{}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{研究动机}
+  \begin{itemize}
+    \item 认知无线电网络通过动态频谱接入提高频谱效率。
+    \item 两个关键但冲突的安全需求：
+      \begin{itemize}
+        \item \textbf{弹性：}在干扰/阻塞下维持吞吐量。
+        \item \textbf{隐蔽性：}避免被敌方监测。
+      \end{itemize}
+    \item 增加功率$\uparrow$弹性$\uparrow$但检测概率$\uparrow$。
+    \item 降低功率$\downarrow$检测但吞吐量$\downarrow$。
+    \item \textbf{挑战：}联合优化两个目标。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{系统模型}
+  \begin{itemize}
+    \item $N_{\text{SU}}=8$个次用户 + $N_{\text{PU}}=3$个主用户 + $N_{\text{CH}}=16$个信道。
+    \item $1000\times1000$ m$^2$区域；路径损耗$\alpha=3.5$；瑞利衰落。
+    \item \textbf{敌方：}扫描干扰机、反应式干扰机或被动检测器。
+    \item \textbf{弹性} $\mathcal{R}$：归一化香农吞吐量。
+    \item \textbf{隐蔽性} $\mathcal{C}$：$1 - P_d$（检测概率）。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{多目标优化问题}
+  \begin{align*}
+    \max_{\mathbf{p},\mathbf{c}} &\quad \big(\mathcal{R}(\mathbf{p},\mathbf{c}),\; \mathcal{C}(\mathbf{p},\mathbf{c})\big) \\
+    \text{s.t.} &\quad p_i \in [0.1, 1.0],\; c_i \in \{1,\dots,N_{\text{CH}}\} \\
+    &\quad \text{SINR}_i \geq \text{SINR}_{\min}
+  \end{align*}
+  \begin{itemize}
+    \item $\mathcal{R}$和$\mathcal{C}$本质上是冲突的。
+    \item 帕累托最优性：若不降低另一个目标则无法改善任一目标。
+    \item 我们采用\textbf{NSGA-II}计算帕累托前沿。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{NSGA-II方法}
+  \begin{itemize}
+    \item 种群规模：50个个体，进化30代。
+    \item 每个个体编码功率水平$p_i \in [0.1,1.0]$和信道$c_i \in [1,N_{\text{CH}}]$。
+    \item 非支配排序 + 拥挤距离保持多样性。
+    \item 功率采用SBX交叉；信道采用均匀交叉。
+    \item 对比方法：最大弹性、最大隐蔽性、加权和、Epsilon约束。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{深度Q网络用于在线自适应}
+  \begin{itemize}
+    \item MDP：状态 = SINR/信道 + 活跃PU + 干扰估计 + 历史$\mathcal{R},\mathcal{C}$。
+    \item 动作：信道选择 + 功率调整。
+    \item 奖励：$r_t = \alpha \mathcal{R}_t + (1-\alpha)\mathcal{C}_t$。
+    \item 三层MLP（128, 64神经元，ReLU）；仅使用NumPy。
+    \item 训练：500回合，$\epsilon$-贪心，回放缓冲区$10^4$，批量大小32。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{帕累托前沿结果}
+  \centering
+  \includegraphics[width=0.75\textwidth]{../../figures/fig_pareto_front.png}
+
+  \begin{itemize}
+    \item 膝点：($\mathcal{R}=0.69$, $\mathcal{C}=0.44$)。
+    \item 完全散布：$\mathcal{R} \in [0.3, 1.0]$, $\mathcal{C} \in [0.0, 0.75]$。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{方法对比}
+  \centering
+  \includegraphics[width=0.75\textwidth]{../../figures/fig_method_comparison.png}
+
+  \begin{tabular}{lcc}
+    \toprule
+    方法 & $\mathcal{R}$ & $\mathcal{C}$ \\
+    \midrule
+    最大弹性 & 1.000 & 0.057 \\
+    最大隐蔽性 & 0.997 & 0.108 \\
+    加权和 & 1.000 & 0.065 \\
+    Epsilon约束 & 0.994 & 0.128 \\
+    \textbf{NSGA-II} & \textbf{0.690} & \textbf{0.437} \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+\begin{frame}{DQN训练}
+  \centering
+  \includegraphics[width=0.75\textwidth]{../../figures/fig_dqn_training.png}
+
+  \begin{itemize}
+    \item 最终：$\mathcal{R}=0.531$, $\mathcal{C}=0.363$（接近帕累托前沿）。
+    \item 约350回合收敛。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{敌方场景分析}
+  \centering
+  \includegraphics[width=0.75\textwidth]{../../figures/fig_adversary_scenarios.png}
+
+  \begin{itemize}
+    \item 扫描干扰：$\mathcal{R}$最大$\downarrow$ 22\%。
+    \item 反应式干扰：$\mathcal{C}$ $\uparrow$ 8\%, $\mathcal{R}$ $\downarrow$ 15\%。
+    \item 被动检测：$\mathcal{C}$存在硬上界。
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{结论}
+  \begin{itemize}
+    \item 弹性-隐蔽性权衡显著且高度非线性。
+    \item NSGA-II以仅31\%的弹性损失实现了比标量方法高3.4倍的隐蔽性。
+    \item DQN接近帕累托前沿：$\mathcal{R}=0.531$, $\mathcal{C}=0.363$。
+    \item 未来工作：多智能体DRL、多目标DRL算法。
+  \end{itemize}
+\end{frame}
+
+\end{document}

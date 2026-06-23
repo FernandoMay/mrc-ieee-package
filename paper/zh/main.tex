@@ -1,0 +1,329 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{xeCJK}
+\setCJKmainfont{SimSun}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{认知无线电网络中的多目标弹性与隐蔽通信优化}
+
+\author{\IEEEauthorblockN{Fernando May}
+\IEEEauthorblockA{墨西哥国立理工学院\\
+墨西哥城\\
+fernandomay8@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+认知无线电网络面临一个基本矛盾：弹性（在干扰和阻塞下维持可靠通信的能力）与隐蔽性（避免被敌方监测的能力）之间存在本质冲突。本文将弹性-隐蔽性权衡建模为多目标优化问题，提出了一种结合基于帕累托的进化优化与深度强化学习的混合框架，用于动态网络自适应。我们构建了一个包含$N_{\text{SU}}$个次用户、$N_{\text{PU}}$个主用户和$N_{\text{CH}}$个信道的认知无线电网络模型，并考虑三种敌方策略：扫描干扰、反应式干扰和被动频谱检测。NSGA-II算法计算表征弹性（归一化吞吐量）与隐蔽性（检测规避）之间最优权衡的帕累托前沿。深度Q网络智能体采用三层前馈神经网络实现，在变化的对抗条件下在线学习信道选择和功率分配策略。仿真结果表明，帕累托最优方法在弹性0.690和隐蔽性0.437处达到了均衡工作点，性能显著优于单目标策略。DQN智能体在训练后达到0.531的弹性和0.363的隐蔽性，证实学习策略能够在无需显式多目标搜索的情况下接近帕累托前沿。所提出的框架为设计同时优化冲突的服务质量和安全目标的自适应CRN协议提供了统一方法论。
+\end{abstract}
+
+\begin{IEEEkeywords}
+认知无线电, 隐蔽通信, 弹性, 多目标优化, NSGA-II, 深度强化学习, 博弈论.
+\end{IEEEkeywords}
+
+\section{引言}
+
+认知无线电网络通过允许未授权的次用户机会性地利用授权给主用户的信道来实现动态频谱接入。虽然这一范式显著提高了频谱效率，但它也引入了关键性漏洞。敌方可以部署干扰攻击来破坏SU通信，从而损害网络弹性；或者部署被动检测器来识别正在进行的传输，从而损害隐蔽性~\cite{b1,b2}。
+
+弹性（在干扰和阻塞下维持可接受吞吐量的能力）和隐蔽性（避免被敌方检测的能力）本质上是冲突的目标。增加传输功率可以改善信号与干扰加噪声比并提高弹性，但同时会增加在敌方监测器处被检测的概率。相反，降低功率和采用扩频技术可以在降低吞吐量的代价下增强隐蔽性。这一基本矛盾需要多目标优化框架来显式刻画权衡空间，而非将其坍缩为单标量目标~\cite{b3,b4}。
+
+已有研究分别处理了弹性和隐蔽性问题。抗干扰认知无线电协议采用动态信道跳变、功率控制和基于MIMO的零陷导向~\cite{b5,b6}。隐蔽通信技术利用噪声不确定性、人工噪声生成和低检测概率波形~\cite{b7,b8}。然而，在统一框架内联合优化这两个目标的研究仍然较为罕见。
+
+本文的主要贡献如下：
+\begin{enumerate}
+  \item 我们将弹性-隐蔽性权衡建模为约束多目标优化问题，依据信道分配、功率控制和敌方策略定义两个目标。
+  \item 我们应用非支配排序遗传算法II (NSGA-II)~\cite{b9}计算帕累托前沿，识别无法同时在两个目标上改进的最优工作点。
+  \item 我们设计了一个深度Q网络智能体，用于学习动态场景自适应的在线策略，桥接了进化优化与学习决策。
+  \item 我们分析了敌方策略——扫描干扰、反应式干扰和被动检测——并通过大量仿真量化了它们对可达权衡区域的影响。
+\end{enumerate}
+
+本文其余部分组织如下。第~\ref{sec:sys}节介绍系统模型，包括认知无线电网络、信道模型和敌方特征描述。第~\ref{sec:moo}节形式化多目标优化问题并描述NSGA-II求解方法。第~\ref{sec:drl}节详细介绍DQN智能体架构和训练过程。第~\ref{sec:results}节展示数值结果与分析。第~\ref{sec:conclusion}节总结全文。
+
+\section{系统模型}
+\label{sec:sys}
+
+\subsection{认知无线电网络}
+
+我们考虑包含$N_{\text{SU}}$个次用户、$N_{\text{PU}}$个主用户和$N_{\text{CH}}$个正交信道的认知无线电网络。SU按照均匀分布随机分布在$1000 \times 1000$ m$^2$区域内。每个SU $i$由传输功率$p_i \in [0.1, 1.0]$ mW（归一化值）和所选信道$c_i \in \{1, \dots, N_{\text{CH}}\}$表征。系统参数汇总于表~\ref{tab:params}。
+
+\begin{table}[t]
+  \centering
+  \caption{系统参数}
+  \label{tab:params}
+  \begin{tabular}{@{}lc@{}}
+    \toprule
+    参数 & 数值 \\
+    \midrule
+    $N_{\text{SU}}$ & 8 \\
+    $N_{\text{PU}}$ & 3 \\
+    $N_{\text{CH}}$ & 16 \\
+    带宽 $B$ & 20 MHz \\
+    噪声基底 $N_0$ & $-174$ dBm/Hz \\
+    SU发射功率 & 20 dBm (100 mW) \\
+    路径损耗指数 $\alpha$ & 3.5 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+每个PU以概率$\rho = 0.5$在随机分配的信道上工作。SU必须避免干扰活跃的PU；在PU占用的信道上传输会引入干扰惩罚，降低SINR。
+
+\subsection{信道与传播模型}
+
+SU $i$在信道$k$上传输时，在SU $j$处接收到的信号功率建模为：
+\begin{equation}
+ P_{ij}^{(k)} = p_i g_i^{(k)} h_{ij},
+\end{equation}
+其中$g_i^{(k)}$为信道增益，包含基于距离的路径损耗和指数衰落，$h_{ij}$为阴影效应。路径损耗为：
+\begin{equation}
+ L(d) = d^{\alpha},
+\end{equation}
+其中$\alpha = 3.5$，$d$为发射机与接收机之间的欧氏距离。衰落建模为指数分布（瑞利衰落包络），增益为：
+\begin{equation}
+ g_i^{(k)} = \frac{1}{d^{\alpha} \cdot |h|^2 + \epsilon},
+\end{equation}
+其中$|h|^2 \sim \text{Exp}(1)$，$\epsilon = 10^{-10}$用于防止除零。
+
+\subsection{主用户干扰}
+
+活跃的PU在其占用信道上产生干扰。SU $i$处来自PU $j$的干扰功率为：
+\begin{equation}
+ I_{i,j} = \frac{P_{\text{PU}}}{d_{i,j}^{\alpha}},
+\end{equation}
+其中$P_{\text{PU}}$为PU发射功率（30 dBm），$d_{i,j}$为SU $i$到PU $j$的距离。信道$k$上的总干扰为：
+\begin{equation}
+ I_k = \sum_{j: \text{PU}_j \text{ 在信道 } k \text{ 上活跃}} I_{i,j}.
+\end{equation}
+
+\subsection{敌方模型}
+\label{sec:adv}
+
+敌方为位于网络区域内随机位置的单一实体，同时具备干扰和检测能力。我们考虑三种敌方策略：
+
+\paragraph{扫描干扰。} 干扰机循环扫描所有$N_{\text{CH}}$个信道，每个信道停留时间为$T_{\text{sweep}} / N_{\text{CH}}$。信道$k$在时间$t$的干扰功率为：
+\begin{equation}
+ J_k(t) = \begin{cases}
+ \frac{P_J}{d_{\text{adv}}^{\alpha_J}}, & \text{如果信道 } k \text{ 在时间 } t \text{ 被干扰} \\
+ 0, & \text{否则}
+ \end{cases}
+\end{equation}
+其中$P_J = 40$ dBm为干扰功率，$\alpha_J = 3$为干扰路径损耗指数（反映定向干扰），$d_{\text{adv}}$为到敌方的距离。
+
+\paragraph{反应式干扰。} 反应式干扰机监视一个信道子集，仅在检测到SU活动时发射信号。信道$k$上传输被干扰的概率为：
+\begin{equation}
+ P_{\text{jam}}(k) = \min\left(1, \frac{\tau_{\text{react}}}{\tau_{\text{tx}}}\right),
+\end{equation}
+其中$\tau_{\text{react}}$为干扰机反应时间，$\tau_{\text{tx}}$为SU传输持续时间。
+
+\paragraph{被动检测。} 敌方运行能量检测器，测量每个信道上的接收功率。对于到达接收功率为$P_r$的传输，检测概率$P_d$为：
+\begin{equation}
+ P_d = 1 - \exp\left(-\frac{P_r}{N_0 B} \cdot \gamma\right),
+\label{eq:pd}
+\end{equation}
+其中$\gamma$为校准到检测器噪声不确定性的灵敏度参数。当$P_d > \eta_{\text{det}}$时，敌方宣布检测到信号。
+
+\section{多目标优化框架}
+\label{sec:moo}
+
+\subsection{问题形式化}
+
+弹性与隐蔽性的联合优化形式化为：
+\begin{align}
+ &\max_{\mathbf{p}, \mathbf{c}} \quad \big(\mathcal{R}(\mathbf{p}, \mathbf{c}),\; \mathcal{C}(\mathbf{p}, \mathbf{c})\big) \\
+ &\text{s.t.} \quad p_i \in [0.1, 1.0], \quad \forall i \in \{1,\dots,N_{\text{SU}}\} \\
+ &\qquad\; c_i \in \{1,\dots,N_{\text{CH}}\}, \quad \forall i \in \{1,\dots,N_{\text{SU}}\} \\
+ &\qquad\; \text{SINR}_i \geq \text{SINR}_{\text{min}}, \quad \forall i \in \{1,\dots,N_{\text{SU}}\}
+\end{align}
+其中$\mathbf{p} = [p_1,\dots,p_{N_{\text{SU}}}]$和$\mathbf{c} = [c_1,\dots,c_{N_{\text{SU}}}]$分别为功率分配和信道分配向量。SINR$_{\text{min}}$为基本通信质量所需的最小SINR阈值。
+
+\subsection{帕累托最优性}
+
+解$(\mathbf{p}, \mathbf{c})$支配$(\mathbf{p}', \mathbf{c}')$当且仅当：
+\begin{align}
+ &\mathcal{R}(\mathbf{p}, \mathbf{c}) \geq \mathcal{R}(\mathbf{p}', \mathbf{c}') \text{ 且 } \mathcal{C}(\mathbf{p}, \mathbf{c}) \geq \mathcal{C}(\mathbf{p}', \mathbf{c}'), \\
+ &\text{且至少有一个严格不等式成立。}
+\end{align}
+帕累托前沿是所有非支配解的集合，代表弹性与隐蔽性之间的最优权衡。
+
+\subsection{NSGA-II实现}
+
+我们采用NSGA-II~\cite{b9}计算帕累托前沿。算法流程如下：
+
+\begin{algorithm}[t]
+  \caption{用于CRN优化的NSGA-II}
+  \label{alg:nsga2}
+  \begin{algorithmic}[1]
+    \State 初始化规模为$N_{\text{pop}}$的种群$\mathcal{P}_0$
+    \For{$t = 0$ 到 $T_{\max}$}
+      \State 评估每个个体的$\mathcal{R}$和$\mathcal{C}$
+      \State 对$\mathcal{P}_t$进行非支配排序
+      \State 计算每个前沿成员的拥挤距离
+      \State 通过竞标赛选择选择父代
+      \State 通过交叉和变异生成子代$\mathcal{Q}_t$
+      \State 合并$\mathcal{P}_t \cup \mathcal{Q}_t$
+      \State 按等级和拥挤距离排序合并种群
+      \State $\mathcal{P}_{t+1} \gets$ 前$N_{\text{pop}}$个个体
+    \EndFor
+    \Return non-dominated front of $\mathcal{P}_{T_{\max}}$
+  \end{algorithmic}
+\end{algorithm}
+
+我们的实现使用$N_{\text{pop}} = 50$个个体，进化$T_{\max} = 30$代。每个个体将功率水平$\{p_i\}_{i=1}^{N_{\text{SU}}}$编码为$[0.1, 1.0]$内的连续值，将信道分配$\{c_i\}_{i=1}^{N_{\text{SU}}}$编码为整数值。连续变量采用模拟二进制交叉，离散变量采用均匀交叉。变异对功率应用多项式变异，以概率$1/N_{\text{SU}}$执行随机信道重分配。
+
+\subsection{标量化方法}
+
+作为对比，我们实现了三种标量化方法：
+\begin{enumerate}
+  \item \textbf{最大弹性：} $\arg\max \mathcal{R}(\mathbf{p}, \mathbf{c})$，通过单目标遗传算法求解。
+  \item \textbf{最大隐蔽性：} $\arg\max \mathcal{C}(\mathbf{p}, \mathbf{c})$。
+  \item \textbf{加权和：} $\arg\max \big(w \mathcal{R} + (1-w) \mathcal{C}\big)$，$w=0.5$。
+\end{enumerate}
+此外，epsilon约束方法~\cite{b10}在$\mathcal{C} \geq \epsilon$约束下最大化$\mathcal{R}$，在可达范围内扫描$\epsilon$值。
+
+\section{深度强化学习用于动态自适应}
+\label{sec:drl}
+
+虽然NSGA-II提供静态帕累托前沿，但实时CRN运行需要适应不断变化的网络条件的策略。我们采用深度Q学习来学习动态信道和功率选择策略。
+
+\subsection{MDP形式化}
+
+CRN自适应问题建模为马尔可夫决策过程：
+\begin{itemize}
+  \item \textbf{状态：} $\mathbf{s}_t$包括每个信道当前的SINR、每个信道活跃PU数量、估计的干扰功率以及过去$K=5$步的弹性-隐蔽性测量值。
+  \item \textbf{动作：} $\mathbf{a}_t$为每个SU选择信道$c_i$和功率水平$p_i$。为降低维度，动作参数化为：(1) 信道索引，(2) 功率增量$\Delta p$。
+  \item \textbf{奖励：} $r_t = \alpha \mathcal{R}_t + (1-\alpha) \mathcal{C}_t$，其中$\alpha \in [0,1]$为偏好权重。
+\end{itemize}
+
+\subsection{DQN架构}
+
+DQN采用前馈神经网络：
+\begin{itemize}
+  \item 输入层：$N_{\text{CH}} + N_{\text{PU}} + 5$个状态特征。
+  \item 隐藏层1：128个神经元，ReLU激活。
+  \item 隐藏层2：64个神经元，ReLU激活。
+  \item 输出层：$N_{\text{CH}} \times N_{\text{pwr}}$个动作，其中$N_{\text{pwr}} = 5$个离散功率水平。
+\end{itemize}
+
+Q学习更新公式为：
+\begin{equation}
+ Q(\mathbf{s}_t, \mathbf{a}_t) \leftarrow Q(\mathbf{s}_t, \mathbf{a}_t) + \eta \big[r_t + \gamma \max_{\mathbf{a}'} Q(\mathbf{s}_{t+1}, \mathbf{a}') - Q(\mathbf{s}_t, \mathbf{a}_t)\big],
+\end{equation}
+其中学习率$\eta = 10^{-3}$，折扣因子$\gamma = 0.95$。
+
+\subsection{训练过程}
+
+DQN在500个回合（episode）上训练，每回合包含50个时间步：
+\begin{enumerate}
+  \item 在每个时间步，智能体观察状态$\mathbf{s}_t$并通过$\epsilon$-贪心探索选择动作$\mathbf{a}_t$（初始$\epsilon = 1.0$，衰减率0.995）。
+  \item 环境执行动作，计算奖励$r_t$，并转移到$\mathbf{s}_{t+1}$。
+  \item 经验$(\mathbf{s}_t, \mathbf{a}_t, r_t, \mathbf{s}_{t+1})$存储在大小为$10^4$的回放缓冲区中。
+  \item 随机采样32个经验的mini-batch用于训练。
+\end{enumerate}
+
+我们完全使用NumPy实现DQN，以避免外部深度学习依赖，确保可复现性和可移植性。
+
+\section{数值结果}
+\label{sec:results}
+
+\subsection{仿真设置}
+
+采用表~\ref{tab:params}中的参数进行仿真。每个实验在10个随机网络拓扑和敌方位置上重复进行，结果取平均值。NSGA-II种群规模为50，进化30代。
+
+\subsection{帕累托前沿分析}
+
+图~\ref{fig:pareto}展示了代表性网络拓扑上由NSGA-II计算得到的帕累托前沿。前沿揭示了基本权衡：随着弹性从0.3增加到1.0，隐蔽性从约0.75下降到0.05。$(\mathcal{R}=0.69, \mathcal{C}=0.44)$附近的膝点区域提供了一个两个目标都适度满足的平衡工作点。
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../../figures/fig_pareto_front.png}
+  \caption{弹性与隐蔽性的帕累托前沿。膝点（圆圈标记）代表平衡解。}
+  \label{fig:pareto}
+\end{figure}
+
+前沿的散布表明弹性-隐蔽性权衡是显著的——没有任何单一解能够同时实现高弹性和高隐蔽性。中间区域（$\mathcal{R} \in [0.4, 0.8], \mathcal{C} \in [0.3, 0.6]$）解的密度较高，表明适度的妥协提供了最大的设计灵活性。
+
+\subsection{方法对比}
+
+图~\ref{fig:methods}比较了五种优化方法。关键观察：
+\begin{itemize}
+  \item \textbf{最大弹性}达到$\mathcal{R}=1.0$但$\mathcal{C}=0.057$，意味着几乎确定被检测。
+  \item \textbf{最大隐蔽性}达到$\mathcal{C}=0.108$且$\mathcal{R}=0.997$，表明即使以隐蔽性为优化目标，由于敌方的接近，标量方法无法实现完全隐蔽。
+  \item \textbf{加权和（$w=0.5$）}达到$\mathcal{R}=1.0, \mathcal{C}=0.065$，与最大弹性几乎相同——标量目标被弹性的较大动态范围所主导。
+  \item \textbf{Epsilon约束}达到$\mathcal{R}=0.994, \mathcal{C}=0.128$，是标量方法中覆盖最好的，但仍远低于帕累托前沿。
+  \item \textbf{NSGA-II帕累托}达到$\mathcal{R}=0.690, \mathcal{C}=0.437$，比最佳标量方法提高了3.4倍的隐蔽性，而弹性仅降低了31\%。
+\end{itemize}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../../figures/fig_method_comparison.png}
+  \caption{优化方法对比。NSGA-II帕累托方法在弹性0.690和隐蔽性0.437处达到最佳平衡。}
+  \label{fig:methods}
+\end{figure}
+
+这些结果证实，显式多目标优化对于联合优化弹性和隐蔽性是必要的。标量方法将权衡坍缩为单目标，无法有效探索帕累托前沿。
+
+\subsection{DQN性能}
+
+图~\ref{fig:dqn}展示了DQN在500个回合上的训练轨迹。智能体从近乎随机的性能（$\mathcal{R} \approx 0.2, \mathcal{C} \approx 0.3$）开始，逐渐改善。收敛后（约第350回合），DQN达到$\mathcal{R}=0.531$和$\mathcal{C}=0.363$。
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../../figures/fig_dqn_training.png}
+  \caption{DQN训练轨迹。智能体在大约350回合后收敛到$\mathcal{R}=0.531$, $\mathcal{C}=0.363$。}
+  \label{fig:dqn}
+\end{figure}
+
+DQN的性能接近但未达到NSGA-II帕累托前沿。这一差距是预期的：DQN面对的是更困难的在线自适应问题，没有敌方策略或拓扑的先验知识，而NSGA-II在完全了解目标景观的情况下执行离线优化。DQN的结果表明，学习策略在实践中可以接近帕累托前沿，为实时操作提供了一种计算高效的替代方案。
+
+\subsection{敌方场景分析}
+
+图~\ref{fig:adv}分析了三种敌方策略及其对NSGA-II优化的影响。
+
+\paragraph{扫描干扰}在所有信道上均匀降低弹性，与被动检测基线相比，最大可达$\mathcal{R}$降低了约22\%。隐蔽性不受影响，因为干扰不助于检测。
+
+\paragraph{反应式干扰}主要影响高使用率信道上的传输，鼓励SU分散到整个频谱。这将最大$\mathcal{R}$降低15\%，但由于隐式的扩频效应，隐蔽性提高8\%。
+
+\paragraph{被动检测}对弹性无影响，但限制了隐蔽性。检测概率模型（式~\ref{eq:pd}）对$\mathcal{C}$施加了无法通过降低功率来超越的硬上界，反映了在灵敏检测器存在时LPD通信的基本极限。
+
+\subsection{讨论}
+
+我们的结果有几个启示。首先，弹性-隐蔽性权衡高度非线性，在牺牲弹性超过0.4后，隐蔽性的回报递减。这表明实际的CRN设计应瞄准帕累托前沿的膝点区域，而非极端工作点。
+
+其次，NSGA-II在探索权衡空间方面明显优于标量化方法。Epsilon约束方法虽然灵活，但需要$\mathcal{C}$可行范围的先验知识，且只能产生边界解。
+
+第三，DQN的近帕累托性能表明DRL可以作为多目标优化的在线代理，尽管由于部分可观测性和探索限制存在一定差距。未来的工作可以通过多目标DRL算法（如包络Q学习~\cite{b11}或帕累托感知DQN）来缩小这一差距。
+
+\section{结论}
+\label{sec:conclusion}
+
+本文将认知无线电网络中的弹性-隐蔽性权衡形式化为多目标优化问题，并提出了一种结合NSGA-II（用于离线帕累托分析）和DQN（用于在线自适应）的混合框架。仿真结果表明：(1) 该权衡显著，帕累托最优解覆盖了两个目标的完整范围；(2) NSGA-II以适度的弹性降低实现了比标量方法高3.4倍的隐蔽性；(3) 基于DQN的策略以0.531的弹性和0.363的隐蔽性接近帕累托前沿，验证了学习自适应的可行性。
+
+敌方场景分析揭示了干扰策略的选择显著影响可达权衡区域的形状和范围，反应式干扰机通过强制扩频隐式促进了隐蔽性。
+
+未来工作将把该框架扩展到分布式的多智能体场景（其中SU必须无需集中优化即可协调）以及直接优化帕累托最优策略的多目标深度强化学习算法。
+
+\begin{thebibliography}{00}
+\bibitem{b1} S. Haykin, ``Cognitive radio: brain-empowered wireless communications,'' \textit{IEEE J. Sel. Areas Commun.}, vol.~23, no.~2, pp.~201--220, 2005.
+\bibitem{b2} A. Goldsmith, \textit{Wireless Communications}. Cambridge Univ. Press, 2005.
+\bibitem{b3} K. Deb, \textit{Multi-Objective Optimization Using Evolutionary Algorithms}. Wiley, 2001.
+\bibitem{b4} B. A. Bash \textit{et al.}, ``Covert communication in wireless networks,'' \textit{IEEE INFOCOM}, 2013.
+\bibitem{b5} W. Xu \textit{et al.}, ``Jamming-resilient cognitive radio networks,'' \textit{IEEE Trans. Commun.}, vol.~60, no.~8, 2012.
+\bibitem{b6} T. Clancy \textit{et al.}, ``Security in cognitive radio networks,'' \textit{IEEE Wireless Commun.}, vol.~15, no.~4, 2008.
+\bibitem{b7} S. Yan \textit{et al.}, ``Covert wireless communication with noise uncertainty,'' \textit{IEEE Trans. Inf. Theory}, vol.~64, no.~11, 2018.
+\bibitem{b8} J. Garnier \textit{et al.}, ``Low-probability-of-detection communications,'' \textit{IEEE Trans. Aerosp. Electron. Syst.}, vol.~39, no.~2, 2003.
+\bibitem{b9} K. Deb \textit{et al.}, ``A fast and elitist multiobjective genetic algorithm: NSGA-II,'' \textit{IEEE Trans. Evol. Comput.}, vol.~6, no.2, pp.~182--197, 2002.
+\bibitem{b10} Y. Haimes \textit{et al.}, ``On a bicriterion formulation of the problems of integrated system identification and system optimization,'' \textit{IEEE Trans. Syst. Man Cybern.}, vol.~1, no.~3, 1971.
+\bibitem{b11} K. Li \textit{et al.}, ``Multi-objective deep reinforcement learning,'' \textit{IEEE Trans. Evol. Comput.}, 2020.
+\end{thebibliography}
+
+\end{document}

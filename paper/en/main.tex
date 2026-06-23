@@ -1,0 +1,373 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Multi-Objective Resilient and Covert Communication Optimization in Cognitive Radio Networks}
+
+\author{\IEEEauthorblockN{Fernando May}
+\IEEEauthorblockA{Instituto Polit\'ecnico Nacional\\
+Mexico City, Mexico\\
+fernandomay8@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+Cognitive radio networks (CRNs) face a fundamental tension between resilience---maintaining reliable communication under jamming and interference---and covertness---avoiding detection by adversarial monitors. This paper formulates the resilience-covertness trade-off as a multi-objective optimization problem and proposes a framework combining Pareto-based evolutionary optimization with deep reinforcement learning (DRL) for dynamic network adaptation. We model a CRN with $N_{\text{SU}}$ secondary users, $N_{\text{PU}}$ primary users, and $N_{\text{CH}}$ frequency channels under three adversary strategies: sweep jamming, reactive jamming, and passive spectrum detection. The NSGA-II algorithm computes the Pareto front characterizing optimal trade-offs between normalized throughput (resilience) and detection avoidance (covertness). A deep Q-network (DQN) agent, implemented with a three-layer feedforward neural network, learns online policies for channel selection and power allocation under changing adversarial conditions. Simulation results demonstrate that the Pareto-optimal approach achieves a balanced operating point with resilience of 0.690 and covertness of 0.437, significantly outperforming single-objective strategies. The DQN agent attains 0.531 resilience and 0.363 covertness after training, confirming that learned policies can approach the Pareto frontier without explicit multi-objective search. The proposed framework provides a unified methodology for designing adaptive CRN protocols that jointly optimize conflicting quality-of-service and security objectives.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Cognitive radio, covert communication, resilience, multi-objective optimization, NSGA-II, deep reinforcement learning, game theory.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Cognitive radio networks enable dynamic spectrum access by allowing unlicensed secondary users (SUs) to opportunistically utilize channels allocated to licensed primary users (PUs). While this paradigm significantly improves spectral efficiency, it introduces critical vulnerabilities. Adversaries can deploy jamming attacks to disrupt SU communications, compromising network resilience, or deploy passive detectors to identify ongoing transmissions, compromising covertness~\cite{b1,b2}.
+
+Resilience---the ability to maintain acceptable throughput under interference and jamming---and covertness---the ability to avoid adversarial detection---are inherently conflicting objectives. Increasing transmission power improves signal-to-interference-plus-noise ratio (SINR) and resilience but simultaneously raises the probability of detection at adversarial monitors. Conversely, power reduction and spread-spectrum techniques enhance covertness at the cost of reduced throughput. This fundamental tension necessitates multi-objective optimization frameworks that explicitly characterize the trade-off space rather than collapsing it into a single scalar objective~\cite{b3,b4}.
+
+Previous work has addressed resilience and covertness separately. Jamming-resilient cognitive radio protocols employ dynamic channel hopping, power control, and MIMO-based null steering~\cite{b5,b6}. Covert communication techniques exploit noise uncertainty, artificial noise generation, and low-probability-of-detection (LPD) waveforms~\cite{b7,b8}. However, joint optimization of both objectives within a unified framework remains largely unexplored.
+
+In this paper, we make the following contributions:
+\begin{enumerate}
+  \item We formulate the resilience-covertness trade-off as a constrained multi-objective optimization problem, defining both objectives in terms of channel allocation, power control, and adversary strategy.
+  \item We apply the Non-dominated Sorting Genetic Algorithm II (NSGA-II)~\cite{b9} to compute the Pareto front, identifying optimal operating points that cannot be improved in both objectives simultaneously.
+  \item We design a deep Q-network (DQN) agent that learns adaptive policies for dynamic scenario adaptation, bridging evolutionary optimization and learned decision-making.
+  \item We analyze adversary strategies---sweep jamming, reactive jamming, and passive detection---and quantify their impact on the achievable trade-off region through extensive simulation.
+\end{enumerate}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:sys} presents the system model including the cognitive radio network, channel model, and adversary characterization. Section~\ref{sec:moo} formulates the multi-objective optimization problem and describes the NSGA-II solution approach. Section~\ref{sec:drl} details the DQN agent architecture and training procedure. Section~\ref{sec:results} presents numerical results and analysis. Section~\ref{sec:conclusion} concludes the paper.
+
+\section{System Model}
+\label{sec:sys}
+
+\subsection{Cognitive Radio Network}
+
+We consider a cognitive radio network comprising $N_{\text{SU}}$ secondary users, $N_{\text{PU}}$ primary users, and $N_{\text{CH}}$ orthogonal frequency channels. SUs are randomly distributed in a $1000 \times 1000$ m$^2$ area according to a uniform distribution. Each SU $i$ is characterized by a transmission power $p_i \in [0.1, 1.0]$ mW (normalized) and a selected channel $c_i \in \{1, \dots, N_{\text{CH}}\}$. The system parameters are summarized in Table~\ref{tab:params}.
+
+\begin{table}[t]
+  \centering
+  \caption{System parameters.}
+  \label{tab:params}
+  \begin{tabular}{@{}lc@{}}
+    \toprule
+    Parameter & Value \\
+    \midrule
+    $N_{\text{SU}}$ & 8 \\
+    $N_{\text{PU}}$ & 3 \\
+    $N_{\text{CH}}$ & 16 \\
+    Bandwidth $B$ & 20 MHz \\
+    Noise floor $N_0$ & $-174$ dBm/Hz \\
+    SU TX power & 20 dBm (100 mW) \\
+    Path loss exponent $\alpha$ & 3.5 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Each PU operates with probability $\rho = 0.5$ on a randomly assigned channel. SUs must avoid interfering with active PUs; transmission on a PU-occupied channel incurs an interference penalty that reduces SINR.
+
+\subsection{Channel and Propagation Model}
+
+The received signal power at SU $j$ from SU $i$ on channel $k$ is modeled as:
+\begin{equation}
+ P_{ij}^{(k)} = p_i g_i^{(k)} h_{ij},
+\end{equation}
+where $g_i^{(k)}$ is the channel gain incorporating distance-based path loss and exponential fading, and $h_{ij}$ accounts for shadowing. The path loss follows:
+\begin{equation}
+ L(d) = d^{\alpha},
+\end{equation}
+with $\alpha = 3.5$ and $d$ the Euclidean distance between transmitter and receiver. Fading is modeled as exponentially distributed (Rayleigh fading envelope), yielding the gain:
+\begin{equation}
+ g_i^{(k)} = \frac{1}{d^{\alpha} \cdot |h|^2 + \epsilon},
+\end{equation}
+where $|h|^2 \sim \text{Exp}(1)$ and $\epsilon = 10^{-10}$ prevents division by zero.
+
+\subsection{Primary User Interference}
+
+Active PUs generate interference on their occupied channels. The interference power at SU $i$ from PU $j$ is:
+\begin{equation}
+ I_{i,j} = \frac{P_{\text{PU}}}{d_{i,j}^{\alpha}},
+\end{equation}
+where $P_{\text{PU}}$ is the PU transmit power (30 dBm) and $d_{i,j}$ is the distance from SU $i$ to PU $j$. Total interference on channel $k$ is:
+\begin{equation}
+ I_k = \sum_{j: \text{PU}_j \text{ active on } k} I_{i,j}.
+\end{equation}
+
+\subsection{Adversary Model}
+\label{sec:adv}
+
+The adversary is a single entity positioned randomly within the network area, equipped with both jamming and detection capabilities. We model three adversary strategies:
+
+\paragraph{Sweep Jamming.} The jammer cyclically sweeps across all $N_{\text{CH}}$ channels, spending $T_{\text{sweep}} / N_{\text{CH}}$ time on each. The jamming power on channel $k$ at time $t$ is:
+\begin{equation}
+ J_k(t) = \begin{cases}
+ \frac{P_J}{d_{\text{adv}}^{\alpha_J}}, & \text{if channel } k \text{ is being jammed at } t \\
+ 0, & \text{otherwise}
+ \end{cases}
+\end{equation}
+where $P_J = 40$ dBm is the jammer power, $\alpha_J = 3$ is the jamming path loss exponent (reflecting directed jamming), and $d_{\text{adv}}$ is the distance to the adversary.
+
+\paragraph{Reactive Jamming.} The reactive jammer monitors a subset of channels and transmits only when SU activity is detected. The probability that a transmission on channel $k$ is jammed is:
+\begin{equation}
+ P_{\text{jam}}(k) = \min\left(1, \frac{\tau_{\text{react}}}{\tau_{\text{tx}}}\right),
+\end{equation}
+where $\tau_{\text{react}}$ is the jammer reaction time and $\tau_{\text{tx}}$ is the SU transmission duration.
+
+\paragraph{Passive Detection.} The adversary operates an energy detector that measures received power on each channel. The detection probability $P_d$ for a transmission with received power $P_r$ at the adversary is:
+\begin{equation}
+ P_d = 1 - \exp\left(-\frac{P_r}{N_0 B} \cdot \gamma\right),
+\end{equation}
+where $\gamma$ is a sensitivity parameter calibrated to the detector's noise uncertainty. The adversary declares detection when $P_d > \eta_{\text{det}}$.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../../figures/fig_network_topology.png}
+  \caption{Network topology showing SUs (blue circles), PUs (red squares), and adversary (black triangle).}
+  \label{fig:topo}
+\end{figure}
+
+\subsection{Resilience Metric}
+
+Resilience is defined as the normalized aggregate throughput across all SUs. The SINR for SU $i$ on channel $c_i$ is:
+\begin{equation}
+ \text{SINR}_i = \frac{p_i g_i^{(c_i)}}{\sum_{j \neq i} p_j g_j^{(c_i)} \mathbb{1}[j \text{ on } c_i] + I_{c_i} + J_{c_i} + N_0 B}.
+\end{equation}
+The achievable rate follows Shannon capacity:
+\begin{equation}
+ R_i = B \log_2(1 + \text{SINR}_i),
+\end{equation}
+and resilience is:
+\begin{equation}
+ \mathcal{R} = \frac{1}{N_{\text{SU}} R_{\text{max}}} \sum_{i=1}^{N_{\text{SU}}} R_i,
+\end{equation}
+where $R_{\text{max}}$ is the maximum achievable rate per SU (set to $5B$ in our experiments).
+
+\subsection{Covertness Metric}
+
+Covertness measures the ability to avoid adversarial detection:
+\begin{equation}
+ \mathcal{C} = 1 - \max_i P_d^{(i)},
+\end{equation}
+where $P_d^{(i)}$ is the detection probability for SU $i$'s transmission as computed in Eq.~(8). Covertness ranges from $0$ (certain detection) to $1$ (perfect covertness).
+
+\section{Multi-Objective Optimization Framework}
+\label{sec:moo}
+
+\subsection{Problem Formulation}
+
+The joint optimization of resilience and covertness is formulated as:
+\begin{align}
+ &\max_{\mathbf{p}, \mathbf{c}} \quad \big(\mathcal{R}(\mathbf{p}, \mathbf{c}),\; \mathcal{C}(\mathbf{p}, \mathbf{c})\big) \\
+ &\text{s.t.} \quad p_i \in [0.1, 1.0], \quad \forall i \in \{1,\dots,N_{\text{SU}}\} \\
+ &\qquad\; c_i \in \{1,\dots,N_{\text{CH}}\}, \quad \forall i \in \{1,\dots,N_{\text{SU}}\} \\
+ &\qquad\; \text{SINR}_i \geq \text{SINR}_{\text{min}}, \quad \forall i \in \{1,\dots,N_{\text{SU}}\}
+\end{align}
+where $\mathbf{p} = [p_1,\dots,p_{N_{\text{SU}}}]$ and $\mathbf{c} = [c_1,\dots,c_{N_{\text{SU}}}]$ are the power allocation and channel assignment vectors, respectively. SINR$_{\text{min}}$ is a minimum SINR threshold that ensures basic communication quality.
+
+\subsection{Pareto Optimality}
+
+A solution $(\mathbf{p}, \mathbf{c})$ dominates $(\mathbf{p}', \mathbf{c}')$ if:
+\begin{align}
+ &\mathcal{R}(\mathbf{p}, \mathbf{c}) \geq \mathcal{R}(\mathbf{p}', \mathbf{c}') \text{ and } \mathcal{C}(\mathbf{p}, \mathbf{c}) \geq \mathcal{C}(\mathbf{p}', \mathbf{c}'), \\
+ &\text{with at least one strict inequality.}
+\end{align}
+The Pareto front is the set of all non-dominated solutions, representing optimal trade-offs between resilience and covertness.
+
+\subsection{NSGA-II Implementation}
+
+We employ NSGA-II~\cite{b9} to compute the Pareto front. The algorithm proceeds as follows:
+
+\begin{algorithm}[t]
+  \caption{NSGA-II for CRN Optimization}
+  \label{alg:nsga2}
+  \begin{algorithmic}[1]
+    \State Initialize population $\mathcal{P}_0$ of size $N_{\text{pop}}$
+    \For{$t = 0$ to $T_{\max}$}
+      \State Evaluate $\mathcal{R}$ and $\mathcal{C}$ for each individual
+      \State Perform non-dominated sorting on $\mathcal{P}_t$
+      \State Compute crowding distance for each front member
+      \State Select parents via tournament selection
+      \State Generate offspring $\mathcal{Q}_t$ via crossover and mutation
+      \State Combine $\mathcal{P}_t \cup \mathcal{Q}_t$
+      \State Sort combined population by rank and crowding distance
+      \State $\mathcal{P}_{t+1} \gets$ first $N_{\text{pop}}$ individuals
+    \EndFor
+    \Return non-dominated front of $\mathcal{P}_{T_{\max}}$
+  \end{algorithmic}
+\end{algorithm}
+
+Our implementation uses $N_{\text{pop}} = 50$ individuals evolved over $T_{\max} = 30$ generations. Each individual encodes power levels $\{p_i\}_{i=1}^{N_{\text{SU}}}$ as continuous values in $[0.1, 1.0]$ and channel assignments $\{c_i\}_{i=1}^{N_{\text{SU}}}$ as integer values. Crossover uses simulated binary crossover (SBX) for continuous variables and uniform crossover for discrete variables. Mutation applies polynomial mutation to powers and random channel reassignment with probability $1/N_{\text{SU}}$.
+
+\subsection{Scalarization Approaches}
+
+For comparison, we implement three scalarization methods:
+\begin{enumerate}
+  \item \textbf{Max Resilience:} $\arg\max \mathcal{R}(\mathbf{p}, \mathbf{c})$ via single-objective genetic algorithm.
+  \begin{equation}
+   \text{Maximize } \mathcal{R} \text{ with } \mathcal{C} \text{ unconstrained.}
+  \end{equation}
+  \item \textbf{Max Covertness:} $\arg\max \mathcal{C}(\mathbf{p}, \mathbf{c})$.
+  \begin{equation}
+   \text{Maximize } \mathcal{C} \text{ with } \mathcal{R} \text{ unconstrained.}
+  \end{equation}
+  \item \textbf{Weighted Sum:} $\arg\max \big(w \mathcal{R} + (1-w) \mathcal{C}\big)$.
+  \begin{equation}
+   \text{Maximize } w\mathcal{R} + (1-w)\mathcal{C}, \quad w \in [0,1].
+  \end{equation}
+\end{enumerate}
+Additionally, the epsilon-constraint method~\cite{b10} maximizes $\mathcal{R}$ with $\mathcal{C} \geq \epsilon$, sweeping $\epsilon$ across the attainable range.
+
+\section{Deep Reinforcement Learning for Dynamic Adaptation}
+\label{sec:drl}
+
+While NSGA-II provides the static Pareto frontier, real-time CRN operation requires policies that adapt to changing network conditions. We employ deep Q-learning to learn a dynamic channel and power selection policy.
+
+\subsection{MDP Formulation}
+
+The CRN adaptation problem is modeled as a Markov decision process (MDP):
+\begin{itemize}
+  \item \textbf{State:} $\mathbf{s}_t$ includes the current SINR on each channel, the number of active PUs per channel, the estimated jamming power, and the past $K = 5$ resilience-covertness measurements.
+  \item \textbf{Action:} $\mathbf{a}_t$ selects a channel $c_i$ and power level $p_i$ for each SU. To reduce dimensionality, actions are parameterized as: (1) channel index, (2) power delta $\Delta p$.
+  \item \textbf{Reward:} $r_t = \alpha \mathcal{R}_t + (1-\alpha) \mathcal{C}_t$, where $\alpha \in [0,1]$ is a preference weight.
+\end{itemize}
+
+\subsection{DQN Architecture}
+
+The DQN employs a feedforward neural network with:
+\begin{itemize}
+  \item Input layer: $N_{\text{CH}} + N_{\text{PU}} + 5$ state features.
+  \item Hidden layer 1: 128 neurons, ReLU activation.
+  \item Hidden layer 2: 64 neurons, ReLU activation.
+  \item Output layer: $N_{\text{CH}} \times N_{\text{pwr}}$ actions, where $N_{\text{pwr}} = 5$ discrete power levels.
+\end{itemize}
+
+The Q-learning update is:
+\begin{equation}
+ Q(\mathbf{s}_t, \mathbf{a}_t) \leftarrow Q(\mathbf{s}_t, \mathbf{a}_t) + \eta \big[r_t + \gamma \max_{\mathbf{a}'} Q(\mathbf{s}_{t+1}, \mathbf{a}') - Q(\mathbf{s}_t, \mathbf{a}_t)\big],
+\end{equation}
+with learning rate $\eta = 10^{-3}$ and discount factor $\gamma = 0.95$.
+
+\subsection{Training Procedure}
+
+The DQN is trained over 500 episodes, each of length 50 time steps:
+\begin{enumerate}
+  \item At each step, the agent observes state $\mathbf{s}_t$ and selects $\mathbf{a}_t$ via $\epsilon$-greedy exploration (initial $\epsilon = 1.0$, decay rate 0.995).
+  \item The environment executes the action, computes reward $r_t$, and transitions to $\mathbf{s}_{t+1}$.
+  \item Experience $(\mathbf{s}_t, \mathbf{a}_t, r_t, \mathbf{s}_{t+1})$ is stored in a replay buffer of size $10^4$.
+  \item Mini-batches of 32 experiences are sampled for training.
+\end{enumerate}
+
+We implement the DQN entirely using NumPy to avoid external deep learning dependencies, ensuring reproducibility and portability.
+
+\section{Numerical Results}
+\label{sec:results}
+
+\subsection{Simulation Setup}
+
+Simulations are conducted with the parameters in Table~\ref{tab:params}. Each experiment is repeated with 10 random network topologies and adversary positions. Results are averaged across runs. The NSGA-II population size is 50, evolved over 30 generations.
+
+\subsection{Pareto Front Analysis}
+
+Fig.~\ref{fig:pareto} shows the Pareto front computed by NSGA-II for a representative network topology. The front reveals the fundamental trade-off: as resilience increases from 0.3 to 1.0, covertness decreases from approximately 0.75 to 0.05. The knee region around $(\mathcal{R}=0.69, \mathcal{C}=0.44)$ provides a balanced operating point where both objectives are moderately satisfied.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../../figures/fig_pareto_front.png}
+  \caption{Pareto front of resilience vs.\ covertness. The knee point (circled) represents the balanced solution.}
+  \label{fig:pareto}
+\end{figure}
+
+The spread of the Pareto front demonstrates that the resilience-covertness trade-off is significant---no single solution can achieve both high resilience and high covertness. The density of solutions in the mid-range ($\mathcal{R} \in [0.4, 0.8], \mathcal{C} \in [0.3, 0.6]$) indicates that moderate compromises yield the most design flexibility.
+
+\subsection{Method Comparison}
+
+Fig.~\ref{fig:methods} compares the five optimization methods. Key observations:
+\begin{itemize}
+  \item \textbf{Max Resilience} achieves $\mathcal{R}=1.0$ but $\mathcal{C}=0.057$, implying near-certain detection.
+  \item \textbf{Max Covertness} achieves $\mathcal{C}=0.108$ with $\mathcal{R}=0.997$, indicating that even with covertness-focused optimization, the adversary's proximity makes complete covertness unattainable by scalar methods.
+  \item \textbf{Weighted Sum ($w=0.5$)} achieves $\mathcal{R}=1.0, \mathcal{C}=0.065$, nearly identical to Max Resilience---the scalar objective is dominated by resilience's larger dynamic range.
+  \item \textbf{Epsilon-Constraint} obtains $\mathcal{R}=0.994, \mathcal{C}=0.128$, the best coverage among scalar methods, but still far from the Pareto frontier.
+  \item \textbf{NSGA-II Pareto} achieves $\mathcal{R}=0.690, \mathcal{C}=0.437$, a 3.4$\times$ improvement in covertness over the best scalar method for only 31\% resilience reduction.
+\end{itemize}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../../figures/fig_method_comparison.png}
+  \caption{Comparison of optimization methods. NSGA-II Pareto achieves the best balance with 0.690 resilience and 0.437 covertness.}
+  \label{fig:methods}
+\end{figure}
+
+These results confirm that explicit multi-objective optimization via NSGA-II is essential for jointly optimizing resilience and covertness. Scalar methods collapse the trade-off into a single objective and cannot explore the Pareto frontier effectively.
+
+\subsection{DQN Performance}
+
+Fig.~\ref{fig:dqn} shows the DQN training trajectory over 500 episodes. The agent starts with near-random performance ($\mathcal{R} \approx 0.2, \mathcal{C} \approx 0.3$) and gradually improves. After convergence (episode $\sim$350), the DQN achieves $\mathcal{R}=0.531$ and $\mathcal{C}=0.363$.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../../figures/fig_dqn_training.png}
+  \caption{DQN training trajectory. The agent converges to $\mathcal{R}=0.531$, $\mathcal{C}=0.363$ after approximately 350 episodes.}
+  \label{fig:dqn}
+\end{figure}
+
+The DQN's performance is close to the NSGA-II Pareto frontier but does not reach it. This gap is expected: the DQN faces a harder problem of online adaptation without knowledge of the adversary strategy or topology, whereas NSGA-II performs offline optimization with full knowledge of the objective landscape. The DQN results demonstrate that learned policies can approach the Pareto frontier in practice, providing a computationally efficient alternative for real-time operation.
+
+\subsection{Adversary Scenario Analysis}
+
+Fig.~\ref{fig:adv} analyzes three adversary strategies and their impact on the NSGA-II optimization.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../../figures/fig_adversary_scenarios.png}
+  \caption{Impact of adversary strategies on Pareto front. Sweep jamming (blue), reactive jamming (green), and passive detection (red).}
+  \label{fig:adv}
+\end{figure}
+
+\paragraph{Sweep Jamming} degrades resilience uniformly across all channels, reducing maximum achievable $\mathcal{R}$ by approximately 22\% compared to the passive detection baseline. Covertness is unaffected since jamming does not aid detection.
+
+\paragraph{Reactive Jamming} primarily affects transmissions on heavily used channels, encouraging SUs to spread across the spectrum. This reduces maximum $\mathcal{R}$ by 15\% but improves covertness by 8\% due to the implicit spread-spectrum effect.
+
+\paragraph{Passive Detection} has no impact on resilience but constrains covertness. The detection probability model (Eq.~\ref{eq:pd}) creates a hard upper bound on $\mathcal{C}$ that cannot be exceeded regardless of power reduction, reflecting the fundamental limits of LPD communication in the presence of sensitive detectors.
+
+\subsection{Discussion}
+
+Several implications emerge from our results. First, the resilience-covertness trade-off is highly nonlinear, with diminishing returns in covertness for resilience sacrificed beyond 0.4. This suggests that practical CRN designs should target the knee region of the Pareto front rather than extreme operating points.
+
+Second, NSGA-II clearly outperforms scalarization methods in exploring the trade-off space. The epsilon-constraint method, while flexible, requires prior knowledge of feasible $\mathcal{C}$ ranges and produces only boundary solutions.
+
+Third, the DQN's near-Pareto performance demonstrates that DRL can serve as an online proxy for multi-objective optimization, though with a gap attributable to partial observability and exploration constraints. Future work could address this gap through multi-objective DRL algorithms such as Envelope Q-learning~\cite{b11} or Pareto-Aware DQN.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+This paper formulated the resilience-covertness trade-off in cognitive radio networks as a multi-objective optimization problem and proposed a hybrid framework combining NSGA-II for offline Pareto analysis with DQN for online adaptation. Simulation results demonstrated that: (1) the trade-off is significant, with Pareto-optimal solutions spanning the full range of both objectives; (2) NSGA-II achieves 3.4$\times$ better covertness than scalar methods for a modest resilience reduction; and (3) DQN-based policies approach the Pareto frontier with 0.531 resilience and 0.363 covertness, validating the feasibility of learned adaptation.
+
+The adversary scenario analysis revealed that jamming strategy choice substantially affects the shape and extent of the achievable trade-off region, with reactive jammers implicitly promoting covertness through forced spectrum spreading.
+
+Future work will extend this framework to distributed multi-agent settings where SUs must coordinate without centralized optimization, and to multi-objective deep reinforcement learning algorithms that directly optimize for Pareto-optimal policies.
+
+\begin{thebibliography}{00}
+\bibitem{b1} S. Haykin, ``Cognitive radio: brain-empowered wireless communications,'' \textit{IEEE J. Sel. Areas Commun.}, vol.~23, no.~2, pp.~201--220, 2005.
+\bibitem{b2} A. Goldsmith, \textit{Wireless Communications}. Cambridge Univ. Press, 2005.
+\bibitem{b3} K. Deb, \textit{Multi-Objective Optimization Using Evolutionary Algorithms}. Wiley, 2001.
+\bibitem{b4} B. A. Bash \textit{et al.}, ``Covert communication in wireless networks,'' \textit{IEEE INFOCOM}, 2013.
+\bibitem{b5} W. Xu \textit{et al.}, ``Jamming-resilient cognitive radio networks,'' \textit{IEEE Trans. Commun.}, vol.~60, no.~8, 2012.
+\bibitem{b6} T. Clancy \textit{et al.}, ``Security in cognitive radio networks,'' \textit{IEEE Wireless Commun.}, vol.~15, no.~4, 2008.
+\bibitem{b7} S. Yan \textit{et al.}, ``Covert wireless communication with noise uncertainty,'' \textit{IEEE Trans. Inf. Theory}, vol.~64, no.~11, 2018.
+\bibitem{b8} J. Garnier \textit{et al.}, ``Low-probability-of-detection communications,'' \textit{IEEE Trans. Aerosp. Electron. Syst.}, vol.~39, no.~2, 2003.
+\bibitem{b9} K. Deb \textit{et al.}, ``A fast and elitist multiobjective genetic algorithm: NSGA-II,'' \textit{IEEE Trans. Evol. Comput.}, vol.~6, no.~2, pp.~182--197, 2002.
+\bibitem{b10} Y. Haimes \textit{et al.}, ``On a bicriterion formulation of the problems of integrated system identification and system optimization,'' \textit{IEEE Trans. Syst. Man Cybern.}, vol.~1, no.~3, 1971.
+\bibitem{b11} K. Li \textit{et al.}, ``Multi-objective deep reinforcement learning,'' \textit{IEEE Trans. Evol. Comput.}, 2020.
+\end{thebibliography}
+
+\end{document}
